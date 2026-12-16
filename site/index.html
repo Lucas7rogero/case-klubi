@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hábitos que viram nota: case de Analytics Engineering</title>
+<meta name="description" content="Análise de 1.000 alunos: quais hábitos movem a nota, um simulador de cenários, segmentos para ação e um alerta de risco.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Red+Hat+Display:wght@500;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<div id="app">
+<header class="top">
+  <a class="brand" href="#analise">Hábitos <span aria-hidden="true">&gt;</span> nota</a>
+  <nav aria-label="Seções">
+    <a href="#analise">Análise</a>
+    <a href="#simulador">Simulador</a>
+    <a href="#segmentos">Segmentos</a>
+    <a href="#risco">Alerta de risco</a>
+  </nav>
+</header>
+
+<p id="load-error" class="notice" hidden>Os dados não carregaram. Abra o site por um servidor (na pasta <code>site/</code>, rode <code>python -m http.server</code>) e não direto pelo arquivo.</p>
+
+<main>
+<!-- ============================================================ ANÁLISE -->
+<section id="analise" class="tab">
+  <div class="hero">
+    <h1>Cada hora de estudo por dia vale quase 10 pontos na nota.</h1>
+    <p class="lede">Analisei 1.000 alunos para descobrir quais hábitos movem o desempenho. Estudo domina, saúde mental vem em segundo, e telas puxam para baixo. Gênero, escolaridade dos pais e trabalho não fazem diferença.</p>
+    <div class="hero-demo">
+      <label for="hero-study">Estudando <output id="hero-hours">3,5</output>h por dia</label>
+      <input id="hero-study" type="range" min="0" max="8" step="0.1" value="3.5">
+      <p class="hero-out"><span id="hero-score">70</span><small>nota prevista<br>(demais hábitos na mediana)</small></p>
+    </div>
+  </div>
+
+  <div class="prose">
+    <h2>A base e a qualidade dos dados</h2>
+    <p>São 1.000 alunos e 16 colunas: hábitos (estudo, telas, sono, exercício, dieta, frequência), contexto (idade, gênero, trabalho, escolaridade dos pais, internet), saúde mental e a nota do exame. Antes de qualquer conta, quatro pontos mudaram como tratei a base:</p>
+    <dl class="findings">
+      <div><dt>Os 91 "ausentes" não são ausentes</dt>
+        <dd>A coluna de escolaridade dos pais traz o texto <code>None</code>, que significa <em>sem escolaridade</em>. Por padrão, o pandas transforma esse texto em vazio, e quem imputasse a moda estaria dizendo que 91 pais sem estudo têm ensino médio. Li o arquivo com <code>keep_default_na=False</code>: a base tem zero ausentes de verdade.</dd></div>
+      <div><dt>A nota tem teto</dt>
+        <dd>48 alunos tiraram exatamente 100, e quem estuda 6h+ "bate no teto". Isso achata a relação no topo. O modelo limita a previsão a 0–100 e o efeito real do estudo no topo é provavelmente um pouco maior do que o medido.</dd></div>
+      <div><dt>Nada fora do lugar</dt>
+        <dd>Sem IDs ou linhas duplicadas, sem valores fora dos limites (horas ≥ 0, frequência 0–100%, saúde mental 1–10), e estudo + telas + sono nunca passa de 21,5h no dia.</dd></div>
+      <div><dt>Um grupo pequeno</dt>
+        <dd>Gênero "Outro" tem só 42 alunos. Comparações com ele valem como indício, não como conclusão.</dd></div>
+    </dl>
+    <p class="aside">A distribuição bem comportada, a falta de ruído e a ausência total de outliers sugerem que é uma base sintética (é um dataset público conhecido). As conclusões valem para esta base e são correlações, não causa e efeito.</p>
+  </div>
+  <div class="chart" data-chart="dists"></div>
+  <div class="chart" data-chart="hist_score"></div>
+
+  <div class="prose">
+    <h2>Variáveis criadas</h2>
+    <p>Criei faixas legíveis para comparar grupos (estudo, redes sociais, sono, saúde mental), o <strong>tempo total de tela</strong> (redes + streaming, porque as duas competem pelo mesmo tempo), codificação ordinal para dieta, internet e escolaridade (têm ordem natural), e a marca <strong>em risco</strong> para nota abaixo de 60, que vale para 28% dos alunos.</p>
+
+    <h2>O que se relaciona com a nota</h2>
+    <p>A correlação mostra pares; a regressão múltipla isola o efeito de cada hábito mantendo os outros constantes. Com todas as variáveis padronizadas, as barras abaixo são comparáveis entre si: quanto a nota muda quando o hábito sobe um desvio-padrão. Os sete hábitos juntos explicam 90% da variação das notas.</p>
+  </div>
+  <div class="chart" data-chart="heatmap"></div>
+  <div class="chart" data-chart="drivers"></div>
+  <div class="prose">
+    <ul class="ranked">
+      <li><b>Horas de estudo</b> (r = 0,83): de longe o maior fator, com +14 pontos por desvio-padrão.</li>
+      <li><b>Saúde mental</b> (r = 0,32): o segundo fator, com +5,5 pontos. Vale o dobro de qualquer outro hábito depois do estudo.</li>
+      <li><b>Exercício e sono</b>: positivos e significativos (+2,9 e +2,5).</li>
+      <li><b>Redes sociais e streaming</b>: os únicos negativos (−3,1 e −2,4).</li>
+      <li><b>Sem efeito</b>: dieta, idade, gênero, internet, trabalho de meio período, atividades extracurriculares e escolaridade dos pais. Todos com p &gt; 0,2 e correlação abaixo de 0,04.</li>
+    </ul>
+  </div>
+
+  <div class="prose">
+    <h2>Mergulho: horas de estudo</h2>
+    <p>A relação é quase uma reta: cerca de 9,5 pontos por hora diária. Quem estuda até 2h tem média 47 e 91% deles estão abaixo de 60; quem estuda 5h+ tem média 91. A cor dos pontos mostra que, na mesma hora de estudo, alunos com saúde mental alta ficam acima da linha.</p>
+  </div>
+  <div class="chart" data-chart="study_scatter"></div>
+  <div class="chart" data-chart="study_bands"></div>
+
+  <div class="prose">
+    <h2>Comparação por faixas</h2>
+    <p>Telas: quem soma até 3h por dia de redes e streaming tem média 76,8; quem passa de 5h, 65,3, uma diferença de 11 pontos. Sono tem um <strong>ponto ideal</strong>: a média sobe até 7–8h (73,0) e cai acima de 8h (70,5). Por isso o simulador nunca sugere dormir mais que 8h.</p>
+  </div>
+  <div class="grid2">
+    <div class="chart" data-chart="box_tela"></div>
+    <div class="chart" data-chart="box_redes"></div>
+    <div class="chart" data-chart="box_sono"></div>
+    <div class="chart" data-chart="box_saude"></div>
+  </div>
+
+  <div class="prose">
+    <h2>Diferenças entre grupos</h2>
+    <p><strong>Saúde mental separa muito</strong>: alta (8–10) tem média 76,4, baixa (1–3) tem 63,4. São 13 pontos e um efeito grande (d de Cohen = 0,83). <strong>Gênero não separa</strong>: 69,7 feminino, 69,4 masculino, 70,6 outro (p = 0,87, η² ≈ 0). O mesmo vale para escolaridade dos pais e trabalho de meio período. É uma boa notícia: nesta base, o desempenho depende do que o aluno faz, não de onde ele vem.</p>
+  </div>
+  <div class="grid3">
+    <div class="chart" data-chart="box_genero"></div>
+    <div class="chart" data-chart="box_pais"></div>
+    <div class="chart" data-chart="box_trabalho"></div>
+  </div>
+
+  <div class="prose">
+    <h2>Recomendações</h2>
+    <ol class="recs">
+      <li><b>Estudo é a alavanca principal.</b> Para quem está abaixo de 3h por dia, cada hora extra vale ~10 pontos. Plano de estudo guiado é a intervenção de maior retorno.</li>
+      <li><b>Saúde mental não é assunto separado do desempenho.</b> É o segundo maior fator. Um aluno que já estuda muito e vai mal provavelmente precisa de apoio, não de cobrança.</li>
+      <li><b>Trocar tela por estudo vale em dobro.</b> Uma hora tirada de redes sociais e colocada em estudo rende cerca de 12 pontos (+9,6 do estudo, +2,6 da tela a menos).</li>
+      <li><b>Sono de 7–8h e exercício regular</b> somam pontos sem custo de tempo de estudo.</li>
+      <li><b>Priorize pelo comportamento, não pelo perfil.</b> Gênero, renda familiar (escolaridade dos pais) e trabalho não predizem a nota; usar isso para escolher quem recebe ajuda seria injusto e ineficiente.</li>
+    </ol>
+    <p>Do diagnóstico para a ação, construí três ferramentas: o <a href="#simulador">simulador</a> para o aluno, os <a href="#segmentos">segmentos</a> para a coordenação planejar programas e o <a href="#risco">alerta de risco</a> para a tutoria saber quem chamar primeiro.</p>
+  </div>
+</section>
+
+<!-- ============================================================ SIMULADOR -->
+<section id="simulador" class="tab" hidden>
+  <div class="prose">
+    <h1>Simulador "e se?"</h1>
+    <p class="lede">Para o aluno (ou o tutor dele): ajuste os hábitos e veja a nota prevista e as três mudanças que mais rendem a partir de onde você está.</p>
+  </div>
+  <div class="sim">
+    <form id="sim-form" class="sim-controls" aria-label="Hábitos"></form>
+    <div class="sim-result" aria-live="polite">
+      <p class="sim-score"><span id="sim-score">70</span><small>nota prevista</small></p>
+      <div class="bar" aria-hidden="true"><i id="sim-bar"></i></div>
+      <p id="sim-risk" class="pill"></p>
+      <p id="sim-seg" class="sim-seg"></p>
+      <h2>Mudanças que mais rendem</h2>
+      <ol id="sim-recs" class="sim-recs"></ol>
+      <p id="sim-plan" class="sim-plan"></p>
+    </div>
+  </div>
+  <div class="prose method">
+    <h2>Como funciona</h2>
+    <p>Regressão linear com os 7 hábitos. No teste (20% da base, que o modelo não viu): R² = 0,90 e erro médio de 4 pontos. Testei uma random forest e ela foi pior (R² = 0,86), porque a relação é praticamente linear. O modelo simples ganha e ainda dá para explicar cada número. Cada mudança sugerida é um passo realista (1h, 2 dias, 5 p.p.) que nunca sai do intervalo observado na base. A dieta ficou fora porque não tem efeito mensurável.</p>
+    <p>Limite: são associações. O simulador diz "alunos com esse hábito tiram, em média, tanto", não garante que mudar o hábito mude a nota na mesma medida.</p>
+  </div>
+</section>
+
+<!-- ============================================================ SEGMENTOS -->
+<section id="segmentos" class="tab" hidden>
+  <div class="prose">
+    <h1>Quatro segmentos, quatro ações</h1>
+    <p class="lede">Para a coordenação: em vez de um programa único, cada grupo de alunos recebe a ação que ataca o que trava a nota dele. O corte usa os dois maiores fatores, <span id="seg-cuts"></span>.</p>
+  </div>
+  <div id="seg-cards" class="seg-grid"></div>
+  <div class="grid2">
+    <div class="chart" data-chart="segments_map"></div>
+    <div class="chart" data-chart="segments"></div>
+  </div>
+  <div class="prose method">
+    <h2>Por que regras e não clustering</h2>
+    <p>Testei k-means nos hábitos padronizados com k de 2 a 6. A silhueta ficou em torno de 0,10 para todos, o que significa que os alunos não formam grupos naturais: os hábitos variam de forma independente. Clusters forçados teriam nomes bonitos e nenhuma base. Cortar pelos dois maiores fatores dá segmentos que qualquer coordenador entende, que separam bem o risco (de 72% a 1%) e que apontam uma ação diferente para cada grupo.</p>
+  </div>
+</section>
+
+<!-- ============================================================ RISCO -->
+<section id="risco" class="tab" hidden>
+  <div class="prose">
+    <h1>Alerta de risco</h1>
+    <p class="lede">Para a tutoria, no início do período: envie os hábitos de uma turma nova e receba a lista de quem chamar primeiro, com o motivo e a primeira ação.</p>
+    <p id="risk-metrics" class="aside"></p>
+  </div>
+  <div class="risk-actions">
+    <label class="btn">Enviar CSV da turma<input id="risk-file" type="file" accept=".csv,text/csv" class="sr-only"></label>
+    <button id="risk-sample" class="btn btn-ghost" type="button">Testar com 15 alunos de exemplo</button>
+    <a class="link" href="exemplo_novos_alunos.csv" download>Baixar modelo de CSV</a>
+  </div>
+  <p class="hint">Colunas: <code>student_id, study_hours_per_day, social_media_hours, netflix_hours, attendance_percentage, sleep_hours, exercise_frequency, mental_health_rating</code>. O arquivo é lido no seu navegador e não é enviado a lugar nenhum.</p>
+  <div id="risk-errors" class="notice" hidden></div>
+  <div id="risk-out" hidden>
+    <div class="risk-head"><p id="risk-summary"></p><button id="risk-download" class="btn btn-ghost" type="button">Baixar lista priorizada</button></div>
+    <div class="table-wrap">
+      <table id="risk-table">
+        <thead><tr><th>Aluno</th><th>Chance de nota &lt; 60</th><th>Nota prevista</th><th>Segmento</th><th>Principal fator</th><th>Primeira ação</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="prose method">
+    <h2>Como funciona</h2>
+    <p>Regressão logística com os 7 hábitos. O limiar de alerta é 35%, não 50%: para uma escola, deixar passar um aluno que vai mal custa mais do que chamar um que estava bem. O "principal fator" é o hábito que mais empurra a chance de risco para cima naquele aluno.</p>
+  </div>
+</section>
+</main>
+
+<footer>
+  <p>Case técnico para a vaga de Analytics Engineer (estágio). Código, notebook e pipeline no <a href="https://github.com/Lucas7rogero/case-klubi">GitHub</a>.</p>
+</footer>
+</div>
+</body>
+</html>
