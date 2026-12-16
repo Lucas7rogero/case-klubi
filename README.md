@@ -2,7 +2,7 @@
 
 Case técnico de Analytics Engineer (estágio): análise de 1.000 alunos para descobrir quais hábitos movem a nota, e três ferramentas que transformam essa análise em decisão.
 
-**🔗 Site ao vivo:** `https://SEU-DOMINIO` *(simulador, segmentos e alerta de risco rodando no navegador)*
+**🔗 Site ao vivo:** https://case-klubi-site.vercel.app *(simulador, segmentos e alerta de risco rodando no navegador)*
 **📓 Análise completa:** [`notebooks/analise.ipynb`](notebooks/analise.ipynb)
 
 ![Página de análise](docs/img/analise.png)
@@ -53,7 +53,7 @@ cd site && python -m http.server 8000
 
 O notebook (`notebooks/analise.ipynb`) já está salvo com as saídas. Para reexecutar, abra-o no Jupyter ou VS Code.
 
-**Deploy:** o site é estático (HTML + JS + JSON) e não tem servidor. Na Vercel, basta importar o repositório: o `vercel.json` aponta para a pasta `site/`.
+**Deploy:** o site é estático (HTML + JS + JSON) e não tem servidor. Na Vercel: Root Directory = `site`, preset "Other", sem build.
 
 ## Estrutura
 
