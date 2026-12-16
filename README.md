@@ -62,7 +62,7 @@ data/        CSV original
 src/         pipeline.py: toda a lógica (carga → qualidade → features → estatística → modelos → export)
 notebooks/   analise.ipynb: a narrativa, passo a passo, com os gráficos
 site/        index.html, app.js, style.css; data/*.json gerado pelo pipeline; selftest.html
-docs/        enunciado do desafio, design e plano
+docs/        enunciado do desafio e imagens do README
 ```
 
 Os modelos são treinados em Python e exportados como coeficientes. O `app.js` reimplementa a previsão em poucas linhas, e o `selftest.html` confere que o JS reproduz o Python (diferença < 1e-13).
