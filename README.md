@@ -2,7 +2,7 @@
 
 Case para a vaga de estágio em Analytics Engineer da Klubi. Analisei uma base de 1.000 alunos para entender quais hábitos se relacionam com a nota do exame, e montei um simulador que mostra quais mudanças de hábito trariam mais pontos para cada aluno.
 
-- Site com a análise e o simulador: https://www.elosedu.com (também em https://case-klubi-site.vercel.app)
+- Site com a análise e o simulador: https://www.elosedu.com (domínio de um app meu, que usei só para hospedar este case)
 - Notebook com o passo a passo: [notebooks/analise.ipynb](notebooks/analise.ipynb)
 
 ![Página de análise](docs/img/analise.png)
@@ -48,9 +48,7 @@ Depois é só abrir http://localhost:8000. Em http://localhost:8000/selftest.htm
 
 O notebook já está salvo com os resultados. Para rodar de novo, abra no Jupyter ou no VS Code.
 
-O site é estático (HTML, JS e os JSON gerados pelo pipeline). Na Vercel, usei a pasta `site` como Root Directory, com o preset "Other" e sem build.
-
-Sobre o endereço: elosedu.com é o domínio de um app meu. Usei o www.elosedu.com só para hospedar este case. O app continua em elosedu.com, sem relação com este projeto.
+O site é estático: HTML, JS e os JSON gerados pelo pipeline, sem servidor.
 
 ## Estrutura
 
