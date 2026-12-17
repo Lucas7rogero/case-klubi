@@ -1,38 +1,22 @@
 <!DOCTYPE html>
-<html lang="pt-BR"><head><meta charset="utf-8"><title>Autoteste</title></head>
-<body><pre id="out">rodando…</pre>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Teste do simulador</title></head>
+<body><pre id="out">rodando...</pre>
 <script src="app.js"></script>
 <script>
-// Confere que o JS reproduz o Python (vetores exportados por pipeline.py) e que a validação de CSV não quebra.
+// Confere se a previsão em JS bate com a do Python (pipeline.py grava 25 exemplos no model.json)
+// e se as sugestões respeitam os limites.
 (async () => {
-  const log = [], ok = (c, m) => log.push((c ? 'OK   ' : 'FALHA ') + m);
+  const log = [], ok = (c, m) => log.push((c ? 'ok    ' : 'FALHOU ') + m);
   K.M = await fetch('data/model.json').then(r => r.json());
-  let maxS = 0, maxR = 0, seg = 0;
-  for (const t of K.M.testvectors) {
-    maxS = Math.max(maxS, Math.abs(K.predictScore(t.x) - t.score));
-    maxR = Math.max(maxR, Math.abs(K.predictRisk(t.x) - t.risk));
-    seg += K.segmentOf(t.x) === t.segment ? 0 : 1;
-  }
-  ok(maxS < 0.01, `nota JS = Python (dif. máx ${maxS.toExponential(1)})`);
-  ok(maxR < 0.001, `risco JS = Python (dif. máx ${maxR.toExponential(1)})`);
-  ok(seg === 0, 'segmento JS = Python');
+  let max = 0;
+  for (const t of K.M.testvectors) max = Math.max(max, Math.abs(K.predictScore(t.x) - t.score));
+  ok(max < 0.01, `nota igual ao Python (maior diferença ${max.toExponential(1)})`);
 
-  const edge = { ...K.M.defaults, study_hours_per_day: 0, sleep_hours: 10, social_media_hours: 0 };
-  const r = K.recommend(edge);
-  ok(r.items.every(i => i.to >= K.M.bounds[i.f][0] && i.to <= K.M.bounds[i.f][1]), 'recomendações dentro dos limites');
+  const r = K.recommend({ ...K.M.defaults, study_hours_per_day: 0, sleep_hours: 10, social_media_hours: 0 });
+  ok(r.items.every(i => i.to >= K.M.bounds[i.f][0] && i.to <= K.M.bounds[i.f][1]), 'sugestões dentro dos limites da base');
   ok(!r.items.some(i => i.f === 'sleep_hours'), 'não sugere dormir mais com 10h de sono');
-  ok(!r.items.some(i => i.f === 'social_media_hours'), 'não sugere reduzir redes já em 0h');
+  ok(!r.items.some(i => i.f === 'social_media_hours'), 'não sugere cortar redes de quem já está em 0h');
 
-  const H = 'student_id,' + K.M.features.join(',');
-  const v1 = K.validateRows(...Object.values(K.parseCSV('student_id,study_hours_per_day\nA,1')));
-  ok(v1.ok.length === 0 && /Faltam colunas/.test(v1.errors[0]), 'coluna faltando gera erro claro');
-  const v2 = K.validateRows(...Object.values(K.parseCSV(`${H}\nA,abc,1,1,90,7,3,5\nB,3,1,1,90,7,3,5`)));
-  ok(v2.ok.length === 1 && /não é número/.test(v2.errors[0]), 'texto em campo numérico: linha rejeitada, resto avaliado');
-  const v3 = K.validateRows(...Object.values(K.parseCSV(`${H}\nC,12,6,4,90,7,3,5`)));
-  ok(v3.ok.length === 0 && /24h/.test(v3.errors[0]), 'soma de horas > 24 é rejeitada');
-  const v4 = K.validateRows(...Object.values(K.parseCSV(`${H.replaceAll(',', ';')}\nD;3,5;1;1;90;7;3;5`)));
-  ok(v4.ok.length === 1 && v4.ok[0].study_hours_per_day === 3.5, 'aceita ; e vírgula decimal (Excel BR)');
-
-  document.getElementById('out').textContent = log.join('\n') + `\n\n${log.filter(l => l.startsWith('FALHA')).length} falha(s)`;
+  document.getElementById('out').textContent = log.join('\n');
 })();
 </script></body></html>

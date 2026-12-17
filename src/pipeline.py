@@ -1,7 +1,8 @@
-"""Pipeline do case: carga -> qualidade -> features -> estatística -> modelos -> export p/ o site.
+"""Pipeline da análise: lê o CSV, checa a qualidade, cria as variáveis, roda a estatística,
+treina o modelo do simulador e grava os JSON que o site usa.
 
-Rodar:  python src/pipeline.py
-Saída:  site/data/model.json, site/data/charts.json, site/data/insights.json
+Uso: python src/pipeline.py
+Gera: site/data/model.json, site/data/charts.json, site/data/insights.json
 """
 from __future__ import annotations
 
@@ -14,21 +15,18 @@ import plotly.graph_objects as go
 import plotly.io as pio
 import statsmodels.api as sm
 from scipy import stats as st
-from sklearn.cluster import KMeans  # só p/ provar que não há clusters naturais
 from sklearn.ensemble import RandomForestRegressor
-from sklearn.linear_model import LinearRegression, LogisticRegression
-from sklearn.metrics import (mean_absolute_error, precision_score, r2_score, recall_score,
-                             roc_auc_score, silhouette_score)
+from sklearn.linear_model import LinearRegression
+from sklearn.metrics import mean_absolute_error, r2_score
 from sklearn.model_selection import cross_val_score, train_test_split
-from sklearn.preprocessing import StandardScaler
 
 ROOT = Path(__file__).resolve().parents[1]
 CSV = ROOT / "data" / "habitos_e_desempenho_estudantil.csv"
 OUT = ROOT / "site" / "data"
 SEED = 42
-RISK_CUTOFF = 60  # nota abaixo disso = aluno em risco
+RISK_CUTOFF = 60  # abaixo de 60 conto como aluno em risco
 
-# ---------------------------------------------------------------- identidade visual
+# cores dos gráficos (paleta do site da Klubi)
 AMBER, INK, SOFT, TONAL, BROWN, SURFACE = "#FFB73F", "#1E2125", "#545C64", "#FFF5E5", "#8F5800", "#F0F0F2"
 pio.templates["klubi"] = go.layout.Template(layout=dict(
     font=dict(family="Inter, sans-serif", color=INK, size=13),
@@ -41,7 +39,6 @@ pio.templates["klubi"] = go.layout.Template(layout=dict(
 ))
 pio.templates.default = "klubi"
 
-# ---------------------------------------------------------------- dicionários
 LABELS = {
     "study_hours_per_day": "Horas de estudo/dia", "social_media_hours": "Redes sociais (h/dia)",
     "netflix_hours": "Streaming (h/dia)", "attendance_percentage": "Frequência (%)",
@@ -60,9 +57,9 @@ PT = {"Female": "Feminino", "Male": "Masculino", "Other": "Outro", "None": "Sem 
       "High School": "Ensino médio", "Bachelor": "Graduação", "Master": "Mestrado",
       "Poor": "Ruim", "Fair": "Regular", "Good": "Boa", "Average": "Média", "Yes": "Sim", "No": "Não"}
 
-# Hábitos que o aluno controla -> entram no modelo, no simulador e na segmentação.
-# Dieta fica fora: efeito nulo na regressão (p≈0,23) e coeficiente levemente negativo, que faria o
-# simulador "recomendar" piorar a dieta. Ela continua na análise estatística.
+# Hábitos que entram no modelo do simulador. Deixei a dieta de fora: na regressão ela não teve
+# efeito (p = 0,23) e o coeficiente saiu levemente negativo, então o simulador acabaria sugerindo
+# piorar a dieta. Ela continua na parte de estatística.
 HABITS = ["study_hours_per_day", "social_media_hours", "netflix_hours", "attendance_percentage",
           "sleep_hours", "exercise_frequency", "mental_health_rating"]
 NUMERIC_ALL = HABITS + ["diet_quality_ord", "age", "internet_quality_ord", "parental_education_ord",
@@ -72,14 +69,15 @@ VALID_RANGES = {"age": (10, 100), "study_hours_per_day": (0, 24), "social_media_
                 "exercise_frequency": (0, 7), "mental_health_rating": (1, 10), "exam_score": (0, 100)}
 
 
-# ================================================================= 1. carga + qualidade
+# --- carga e qualidade
+
 def load(path: Path = CSV) -> pd.DataFrame:
-    # keep_default_na=False: o pandas transformaria a string "None" (pais sem escolaridade) em NaN.
+    # Sem keep_default_na=False o pandas lê o texto "None" (pais sem escolaridade) como NaN.
     return pd.read_csv(path, keep_default_na=False, na_values=[""])
 
 
 def quality_report(df: pd.DataFrame) -> dict:
-    naive = pd.read_csv(CSV)  # leitura "ingênua", para mostrar a armadilha
+    naive = pd.read_csv(CSV)  # leitura padrão, só para contar quantos viram NaN
     hours = df[["study_hours_per_day", "social_media_hours", "netflix_hours", "sleep_hours"]].sum(axis=1)
     out_of_range = {c: int(((df[c] < lo) | (df[c] > hi)).sum()) for c, (lo, hi) in VALID_RANGES.items()}
     return {
@@ -99,7 +97,8 @@ def quality_report(df: pd.DataFrame) -> dict:
     }
 
 
-# ================================================================= 2. features
+# --- variáveis novas
+
 def add_features(df: pd.DataFrame) -> pd.DataFrame:
     d = df.copy()
     d["diet_quality_ord"] = d["diet_quality"].map(ORD["diet_quality"])
@@ -108,7 +107,7 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
     d["part_time_job_bin"] = (d["part_time_job"] == "Yes").astype(int)
     d["extracurricular_bin"] = (d["extracurricular_participation"] == "Yes").astype(int)
     d["screen_time"] = d["social_media_hours"] + d["netflix_hours"]
-    # Faixas com cortes legíveis (≈ quartis arredondados para valores "falados").
+    # Faixas perto dos quartis, arredondadas para números fáceis de ler.
     d["faixa_redes"] = pd.cut(d["social_media_hours"], [-0.01, 1.5, 2.5, 3.5, 99],
                               labels=["até 1,5h", "1,5–2,5h", "2,5–3,5h", "3,5h+"])
     d["faixa_estudo"] = pd.cut(d["study_hours_per_day"], [-0.01, 2, 3, 4, 5, 99],
@@ -120,7 +119,8 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
     return d
 
 
-# ================================================================= 3. estatística
+# --- estatística
+
 def cohen_d(a, b) -> float:
     a, b = np.asarray(a), np.asarray(b)
     sp = np.sqrt(((len(a) - 1) * a.var(ddof=1) + (len(b) - 1) * b.var(ddof=1)) / (len(a) + len(b) - 2))
@@ -144,7 +144,7 @@ def stats(d: pd.DataFrame) -> dict:
                            "spearman": round(float(spearman.loc[c, "exam_score"]), 3)})
     corr_table.sort(key=lambda r: -abs(r["pearson"]))
 
-    # OLS com variáveis padronizadas -> coeficientes comparáveis (efeito de +1 desvio-padrão).
+    # OLS com as variáveis padronizadas, para comparar os coeficientes entre si.
     X = d[NUMERIC_ALL]
     Xz = (X - X.mean()) / X.std()
     ols = sm.OLS(d["exam_score"], sm.add_constant(Xz)).fit()
@@ -154,7 +154,7 @@ def stats(d: pd.DataFrame) -> dict:
          "lo": round(float(ci.loc[c, 0]), 2), "hi": round(float(ci.loc[c, 1]), 2), "p": float(ols.pvalues[c])}
         for c in NUMERIC_ALL], key=lambda r: -abs(r["beta"]))
 
-    # Diferenças entre grupos: ANOVA + tamanho de efeito (eta²) — p-valor sozinho engana.
+    # Diferença entre grupos: ANOVA, Kruskal-Wallis e eta² (com n = 1000 quase tudo dá p baixo).
     groups = {}
     for col, nome in [("gender", "Gênero"), ("faixa_saude_mental", "Saúde mental"),
                       ("part_time_job", "Trabalho meio período"), ("parental_education_level", "Escolaridade dos pais"),
@@ -169,13 +169,14 @@ def stats(d: pd.DataFrame) -> dict:
     mh = d["faixa_saude_mental"]
     groups["saude_mental_d"] = round(cohen_d(d.loc[mh == "Alta (8–10)", "exam_score"], d.loc[mh == "Baixa (1–3)", "exam_score"]), 2)
 
-    # Relação estudo -> nota: pontos por hora (simples) e onde a nota "satura" em 100.
+    # Inclinação simples de nota por hora de estudo.
     slope = float(np.polyfit(d["study_hours_per_day"], d["exam_score"], 1)[0])
     return {"pearson": pearson, "corr_table": corr_table, "ols_table": ols_table,
             "ols_r2": round(float(ols.rsquared), 3), "groups": groups, "study_slope": round(slope, 2)}
 
 
-# ================================================================= 4. modelos
+# --- modelo do simulador
+
 def fit_models(d: pd.DataFrame) -> dict:
     X, y = d[HABITS], d["exam_score"]
     Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.2, random_state=SEED)
@@ -188,66 +189,13 @@ def fit_models(d: pd.DataFrame) -> dict:
                    "cv_r2": round(float(cross_val_score(LinearRegression(), X, y, cv=5, scoring="r2").mean()), 3)},
         "forest": {"r2": round(r2_score(yte, rf.predict(Xte)), 3), "mae": round(mean_absolute_error(yte, rf.predict(Xte)), 2)},
     }
-    lin = LinearRegression().fit(X, y)  # modelo final usa a base inteira
-
-    # Risco: logística em features padronizadas (scaler exportado p/ o JS).
-    yr = d["em_risco"]
-    sc = StandardScaler().fit(X)
-    Xtr, Xte, ytr, yte = train_test_split(X, yr, test_size=0.2, random_state=SEED, stratify=yr)
-    log = LogisticRegression(max_iter=1000).fit(sc.transform(Xtr), ytr)
-    proba = log.predict_proba(sc.transform(Xte))[:, 1]
-    # Limiar 0,35: para uma escola, deixar passar um aluno em risco custa mais que um alarme falso.
-    thr = 0.35
-    metrics["risk"] = {"auc": round(roc_auc_score(yte, proba), 3), "threshold": thr,
-                       "precision": round(precision_score(yte, proba >= thr), 3),
-                       "recall": round(recall_score(yte, proba >= thr), 3),
-                       "base_rate": round(float(yr.mean()), 3)}
-    log = LogisticRegression(max_iter=1000).fit(sc.transform(X), yr)
-
-    # Segmentação: testamos k-means nos hábitos padronizados. Silhueta ≈ 0,09 para todo k (2..6) =
-    # não existem grupos naturais. Em vez de clusters artificiais, usamos segmentos por regra (ver segment()).
-    Z = sc.transform(X)
-    sil = {k: round(float(silhouette_score(Z, KMeans(k, n_init=10, random_state=SEED).fit_predict(Z))), 3) for k in range(2, 7)}
-    return {"lin": lin, "log": log, "scaler": sc, "metrics": metrics, "silhouette": sil,
-            "rf_importance": dict(zip(HABITS, rf.feature_importances_.round(3)))}
+    lin = LinearRegression().fit(X, y)  # depois de avaliar, treino de novo com a base toda
+    return {"lin": lin, "metrics": metrics, "rf_importance": dict(zip(HABITS, rf.feature_importances_.round(3)))}
 
 
-STUDY_CUT, MENTAL_CUT, SCREEN_CUT = 3.5, 6, 5  # mediana de estudo; meio da escala 1-10; 5h de tela
+# --- gráficos (Plotly, exportados em JSON para o site)
 
-SEGMENTS = {  # ordem = prioridade de atendimento
-    "prioridade": ("Prioridade máxima", "Estuda pouco e a saúde mental está baixa.",
-                   "Acolhimento primeiro (apoio psicológico), depois plano de estudo curto e com metas semanais."),
-    "potencial": ("Potencial não explorado", "Saúde mental boa, mas estuda pouco.",
-                  "Plano de estudo guiado: cada hora extra por dia vale ~9–10 pontos. É o grupo com maior retorno por esforço."),
-    "sobrecarga": ("Esforçado em sobrecarga", "Estuda bastante, mas a saúde mental está baixa.",
-                   "Não cobrar mais estudo: cuidar de sono, exercício e bem-estar. A nota está sendo travada pela saúde mental."),
-    "alta": ("Alta performance", "Estuda bastante e está bem.",
-             "Manter e multiplicar: mentoria entre pares, desafios extras, embaixadores de hábitos."),
-}
-
-
-def segment(study: float, mental: float) -> str:
-    """Mesma regra do site (app.js: segmentOf)."""
-    if study < STUDY_CUT:
-        return "prioridade" if mental < MENTAL_CUT else "potencial"
-    return "sobrecarga" if mental < MENTAL_CUT else "alta"
-
-
-def profile_segments(d: pd.DataFrame) -> list[dict]:
-    d = d.assign(seg=[segment(a, b) for a, b in zip(d["study_hours_per_day"], d["mental_health_rating"])])
-    out = []
-    for key, (name, desc, action) in SEGMENTS.items():
-        g = d[d["seg"] == key]
-        out.append({"key": key, "name": name, "desc": desc, "action": action, "n": int(len(g)),
-                    "score_mean": round(float(g["exam_score"].mean()), 1),
-                    "risk_rate": round(float(g["em_risco"].mean()), 3),
-                    "screen_heavy": round(float((g["screen_time"] > SCREEN_CUT).mean()), 3),
-                    "habits": {h: round(float(g[h].mean()), 2) for h in HABITS}})
-    return out
-
-
-# ================================================================= 5. gráficos (Plotly JSON)
-def figures(d: pd.DataFrame, s: dict, profiles: list[dict]) -> dict[str, go.Figure]:
+def figures(d: pd.DataFrame, s: dict) -> dict[str, go.Figure]:
     figs = {}
     cols = NUMERIC_ALL + ["exam_score"]
     lab = [LABELS[c] for c in cols]
@@ -264,10 +212,10 @@ def figures(d: pd.DataFrame, s: dict, profiles: list[dict]) -> dict[str, go.Figu
         error_x=dict(type="data", symmetric=False, array=[r["hi"] - r["beta"] for r in ols],
                      arrayminus=[r["beta"] - r["lo"] for r in ols], color=SOFT),
         hovertemplate="%{y}: %{x:+.2f} pts por +1 desvio-padrão<extra></extra>"),
-        layout=dict(title="O que move a nota: efeito de +1 desvio-padrão (com IC 95%)", height=480,
+        layout=dict(title="Efeito de cada variável na nota (+1 desvio-padrão, IC 95%)", height=480,
                     xaxis_title="pontos na nota (regressão múltipla, variáveis padronizadas)"))
 
-    # Deep-dive: horas de estudo.
+    # horas de estudo, a variável mais forte
     x = d["study_hours_per_day"]
     b1, b0 = np.polyfit(x, d["exam_score"], 1)
     xs = np.linspace(x.min(), x.max(), 50)
@@ -310,14 +258,13 @@ def figures(d: pd.DataFrame, s: dict, profiles: list[dict]) -> dict[str, go.Figu
                                  layout=dict(title="Nota por escolaridade dos pais", height=420, yaxis_title="nota", showlegend=False))
 
     figs["hist_score"] = go.Figure(go.Histogram(x=d["exam_score"], nbinsx=40, marker_color=AMBER, marker_line=dict(color="white", width=1)),
-                                   layout=dict(title="Distribuição das notas (repare a pilha em 100: nota com teto)", height=380,
+                                   layout=dict(title="Distribuição das notas (48 alunos tiraram 100)", height=380,
                                                xaxis_title="nota", yaxis_title="alunos", shapes=[dict(
                                                    type="line", x0=RISK_CUTOFF, x1=RISK_CUTOFF, y0=0, y1=1, yref="paper",
                                                    line=dict(color=INK, dash="dash"))],
                                                annotations=[dict(x=RISK_CUTOFF, y=1, yref="paper", text="corte de risco (60)",
                                                                  showarrow=False, xanchor="right", yanchor="top")]))
 
-    # Distribuições das variáveis numéricas (small multiples).
     from plotly.subplots import make_subplots
     num = HABITS[:-1] + ["age"]
     sp = make_subplots(rows=2, cols=4, subplot_titles=[LABELS[c] for c in num])
@@ -326,42 +273,17 @@ def figures(d: pd.DataFrame, s: dict, profiles: list[dict]) -> dict[str, go.Figu
     sp.update_layout(title="Distribuição das variáveis numéricas", height=480, bargap=0.05)
     figs["dists"] = sp
 
-    # Segmentos: tamanho, nota média e % em risco.
-    names = [p["name"].replace(" ", "<br>", 1) for p in profiles]
-    figs["segments"] = go.Figure([
-        go.Bar(x=names, y=[p["score_mean"] for p in profiles], name="nota média", marker_color=AMBER,
-               text=[f"{p['score_mean']}<br>n={p['n']}" for p in profiles], textposition="outside"),
-        go.Scatter(x=names, y=[p["risk_rate"] * 100 for p in profiles], name="% em risco (<60)", yaxis="y2",
-                   mode="lines+markers+text", text=[f"{p['risk_rate']*100:.0f}%" for p in profiles],
-                   textposition="top center", line=dict(color=INK, width=3))],
-        layout=dict(title="Segmentos: nota média e % de alunos em risco", height=440,
-                    yaxis=dict(title="nota média", range=[0, 110]),
-                    yaxis2=dict(title="% em risco", overlaying="y", side="right", range=[0, 110], showgrid=False, automargin=True),
-                    legend=dict(orientation="h", y=-0.2)))
-    seg_color = {"prioridade": INK, "potencial": "#C97D00", "sobrecarga": SOFT, "alta": AMBER}
-    seg = [segment(a, b) for a, b in zip(d["study_hours_per_day"], d["mental_health_rating"])]
-    jitter = np.random.default_rng(SEED).uniform(-0.25, 0.25, len(d))
-    figs["segments_map"] = go.Figure([go.Scatter(
-        x=d.loc[[s_ == k for s_ in seg], "study_hours_per_day"],
-        y=d.loc[[s_ == k for s_ in seg], "mental_health_rating"] + jitter[[s_ == k for s_ in seg]],
-        mode="markers", name=SEGMENTS[k][0], marker=dict(color=seg_color[k], size=6, opacity=.7),
-        customdata=d.loc[[s_ == k for s_ in seg], "exam_score"],
-        hovertemplate="estudo %{x}h · saúde mental %{y:.0f} · nota %{customdata}<extra></extra>") for k in SEGMENTS],
-        layout=dict(title="Mapa dos segmentos: estudo × saúde mental", height=460,
-                    xaxis_title="horas de estudo por dia", yaxis_title="saúde mental (1-10)",
-                    shapes=[dict(type="line", x0=STUDY_CUT, x1=STUDY_CUT, y0=0, y1=1, yref="paper", line=dict(dash="dash", color=INK)),
-                            dict(type="line", y0=MENTAL_CUT - .5, y1=MENTAL_CUT - .5, x0=0, x1=1, xref="paper", line=dict(dash="dash", color=INK))],
-                    legend=dict(orientation="h", y=-0.2)))
     return figs
 
 
-# ================================================================= 6. export
+# --- exportação
+
 def lin_params(lin: LinearRegression) -> dict:
     return {"intercept": float(lin.intercept_), "coef": dict(zip(HABITS, map(float, lin.coef_)))}
 
 
 def predict_score(p: dict, x: dict) -> float:
-    """Mesma fórmula que o site usa em JS (app.js: predictScore)."""
+    """Mesma conta que o app.js faz em predictScore."""
     return float(np.clip(p["intercept"] + sum(p["coef"][k] * x[k] for k in HABITS), 0, 100))
 
 
@@ -371,57 +293,42 @@ def export() -> dict:
     d = add_features(raw)
     s = stats(d)
     m = fit_models(d)
-    profiles = profile_segments(d)
-    sc = m["scaler"]
 
     lp = lin_params(m["lin"])
     sample = d.sample(25, random_state=SEED)
-    Z = sc.transform(sample[HABITS])
     testvectors = [{"x": {h: float(r[h]) for h in HABITS},
-                    "score": float(np.clip(m["lin"].predict(sample[HABITS].iloc[[i]])[0], 0, 100)),
-                    "risk": float(m["log"].predict_proba(Z[[i]])[0, 1]),
-                    "segment": segment(r["study_hours_per_day"], r["mental_health_rating"])}
+                    "score": float(np.clip(m["lin"].predict(sample[HABITS].iloc[[i]])[0], 0, 100))}
                    for i, (_, r) in enumerate(sample.iterrows())]
     model = {
         "features": HABITS, "labels": {h: LABELS[h] for h in HABITS},
         "linreg": lp,
-        "scaler": {"mean": dict(zip(HABITS, map(float, sc.mean_))), "std": dict(zip(HABITS, map(float, sc.scale_)))},
-        "logreg": {"intercept": float(m["log"].intercept_[0]), "coef": dict(zip(HABITS, map(float, m["log"].coef_[0]))),
-                   "threshold": m["metrics"]["risk"]["threshold"]},
-        "segments": {"cuts": {"study": STUDY_CUT, "mental": MENTAL_CUT, "screen": SCREEN_CUT}, "profiles": profiles},
         "bounds": {h: [float(d[h].min()), float(d[h].max())] for h in HABITS},
         "defaults": {h: float(round(d[h].median(), 1)) for h in HABITS},
         "metrics": m["metrics"], "risk_cutoff": RISK_CUTOFF, "testvectors": testvectors,
     }
     insights = {"quality": q, "corr_table": s["corr_table"], "ols_table": s["ols_table"], "ols_r2": s["ols_r2"],
                 "groups": s["groups"], "study_slope": s["study_slope"], "metrics": m["metrics"],
-                "silhouette": m["silhouette"], "rf_importance": m["rf_importance"],
+                "rf_importance": m["rf_importance"],
                 "risk_rate": round(float(d["em_risco"].mean()), 3), "score_mean": round(float(d["exam_score"].mean()), 1)}
 
     OUT.mkdir(parents=True, exist_ok=True)
     dump = lambda name, obj: (OUT / name).write_text(json.dumps(obj, ensure_ascii=False, default=float), encoding="utf-8")
     dump("model.json", model)
     dump("insights.json", insights)
-    figs = figures(d, s, profiles)
+    figs = figures(d, s)
     dump("charts.json", {k: json.loads(f.to_json()) for k, f in figs.items()})
-    # CSV de exemplo para a aba "Alerta de risco" (alunos da base com novos IDs, sem a nota).
-    ex = raw.sample(15, random_state=7)[["student_id"] + HABITS].copy()
-    ex["student_id"] = [f"NOVO{i:02d}" for i in range(1, 16)]
-    ex.to_csv(OUT.parent / "exemplo_novos_alunos.csv", index=False)
-    return {"figs": figs, "raw": raw, "d": d, "q": q, "s": s, "m": m, "profiles": profiles, "model": model, "insights": insights}
+    return {"figs": figs, "raw": raw, "d": d, "q": q, "s": s, "m": m, "model": model, "insights": insights}
 
 
 if __name__ == "__main__":
     r = export()
     d, model = r["d"], r["model"]
-    # --- autochecagem: falha se a lógica quebrar
+    # checagens rápidas: quebram se algo mudar na base ou no modelo
     assert len(d) == 1000 and r["q"]["missing_real"] == 0, "base deveria ter 1000 linhas e 0 ausentes reais"
     assert r["q"]["none_parental"] == 91 and r["q"]["missing_naive_parental"] == 91, "armadilha do 'None' mudou"
     for tv in model["testvectors"]:
         assert abs(predict_score(model["linreg"], tv["x"]) - tv["score"]) < 1e-6, "fórmula manual != sklearn"
-    assert sum(p["n"] for p in model["segments"]["profiles"]) == 1000
-    print(json.dumps({"metrics": model["metrics"], "silhouette": r["insights"]["silhouette"],
-                      "profiles": [(p["name"], p["n"], p["score_mean"], p["risk_rate"]) for p in model["segments"]["profiles"]],
+    print(json.dumps({"metrics": model["metrics"],
                       "ols_top": [(o["label"], o["beta"], round(o["p"], 4)) for o in r["s"]["ols_table"][:8]],
                       "rf_imp": r["insights"]["rf_importance"]}, ensure_ascii=False, indent=1))
-    print("OK: autochecagem passou")
+    print("ok")

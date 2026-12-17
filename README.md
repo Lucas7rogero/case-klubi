@@ -1,75 +1,68 @@
-# Hábitos que viram nota
+# Hábitos e desempenho estudantil
 
-Case técnico de Analytics Engineer (estágio): análise de 1.000 alunos para descobrir quais hábitos movem a nota, e três ferramentas que transformam essa análise em decisão.
+Case para a vaga de estágio em Analytics Engineer da Klubi. Analisei uma base de 1.000 alunos para entender quais hábitos se relacionam com a nota do exame, e montei um simulador que mostra quais mudanças de hábito trariam mais pontos para cada aluno.
 
-**🔗 Site ao vivo:** https://case-klubi-site.vercel.app *(simulador, segmentos e alerta de risco rodando no navegador)*
-**📓 Análise completa:** [`notebooks/analise.ipynb`](notebooks/analise.ipynb)
+- Site com a análise e o simulador: https://case-klubi-site.vercel.app
+- Notebook com o passo a passo: [notebooks/analise.ipynb](notebooks/analise.ipynb)
 
 ![Página de análise](docs/img/analise.png)
 
----
+## Principais resultados
 
-## Em 30 segundos
+- Horas de estudo é o que mais pesa. Cada hora por dia vale perto de 9,6 pontos (r = 0,83). Quem estuda até 2h tem média 47, e quem estuda 5h ou mais tem média 91.
+- Saúde mental vem em segundo. Entre quem se dá nota alta (8 a 10) e baixa (1 a 3), a diferença é de 13 pontos (d de Cohen = 0,83).
+- Tempo de tela pesa contra. Até 3h por dia de redes + streaming, a média é 76,8. Acima de 5h, cai para 65,3.
+- No sono, a média sobe até 7 a 8h por noite e cai um pouco acima disso.
+- Gênero, escolaridade dos pais, trabalho, internet e dieta não mostraram efeito na nota.
 
-- **Estudo domina:** cada hora diária de estudo vale **~9,6 pontos** na nota (r = 0,83). Quem estuda até 2h tem média 47 e 91% de chance de estar abaixo de 60. Quem estuda 5h+ tem média 91.
-- **Saúde mental é o 2º fator:** alta (8–10) vs. baixa (1–3) = **13 pontos** de diferença (d de Cohen = 0,83).
-- **Telas puxam para baixo:** até 3h/dia de redes + streaming, média 76,8. Acima de 5h, 65,3.
-- **Sono tem ponto ideal:** a média sobe até 7–8h e cai acima disso.
-- **O perfil não importa:** gênero, escolaridade dos pais, trabalho, internet e dieta não têm efeito mensurável. Nesta base, o desempenho depende do que o aluno faz, não de onde ele vem.
+## Simulador
 
-## O que eu construí
-
-| aplicação | quem usa | decisão que apoia |
-|---|---|---|
-| **Simulador "e se?"** | aluno / tutor | Ajusta 7 hábitos e vê a nota prevista e as 3 mudanças que mais rendem *a partir de onde ele está*. |
-| **4 segmentos, 4 ações** | coordenação | Qual programa oferecer a cada grupo. O risco vai de 72% a 1% entre os segmentos. |
-| **Alerta de risco** | tutoria | Recebe o CSV de uma turma nova e devolve a lista de quem chamar primeiro, com o motivo e a primeira ação. Exporta a lista. |
+O aluno (ou um tutor) ajusta 7 hábitos e vê a nota prevista e as três mudanças que mais somariam pontos a partir daquele ponto. Para quem estuda pouco, a primeira sugestão costuma ser estudar 1h a mais. Para quem já estuda bastante, saúde mental e exercício aparecem antes.
 
 ![Simulador](docs/img/simulador.png)
 
-## Decisões que valem destacar
+O modelo é uma regressão linear treinada na base do case. No teste (20% dos alunos, separados antes do treino) o R² foi 0,90 e o erro médio, 4 pontos. Uma random forest ficou pior (R² 0,86), então fiquei com a regressão, que também é mais fácil de explicar.
 
-1. **Os 91 "ausentes" não são ausentes.** `parental_education_level` traz o texto `None` (*sem escolaridade*), que o pandas converte em `NaN` por padrão. Imputar a moda diria que 91 pais sem estudo têm ensino médio. Li o arquivo com `keep_default_na=False`: a base tem **zero** ausentes reais.
-2. **A nota tem teto.** 48 alunos tiraram exatamente 100. As previsões são limitadas a 0–100, e a análise avisa que o efeito do estudo no topo está subestimado.
-3. **Modelo simples ganhou.** A regressão linear (R² = 0,90, erro médio de 4 pontos, validação cruzada 5-fold) superou a random forest (R² = 0,86). A relação é linear, e cada coeficiente se explica numa frase.
-4. **Não forcei clusters.** O k-means deu silhueta ≈ 0,10 para todo k de 2 a 6, ou seja, não existem grupos naturais. Segmentei pelos dois maiores fatores (estudo × saúde mental): segmentos que qualquer coordenador entende e que separam o risco de 72% a 1%.
-5. **Limiar de risco em 0,35, não 0,5.** Para uma escola, deixar passar um aluno que vai mal custa mais que um alarme falso: recall de 89% com precisão de 81%.
-6. **A dieta saiu do modelo.** Efeito nulo (p = 0,23) e coeficiente levemente negativo, que faria o simulador "recomendar" piorar a dieta.
-7. **O simulador respeita a realidade.** As sugestões são passos realistas (1h, 2 dias, 5 p.p.), nunca saem do intervalo observado e nunca passam de 8h de sono, onde a média começa a cair.
-8. **Efeito, não só p-valor.** As comparações entre grupos trazem η² e d de Cohen. Com n = 1.000, um p-valor pequeno sozinho engana.
+## Decisões que tomei
+
+- A coluna de escolaridade dos pais tem 91 valores `None`. Não são dados faltando: `None` quer dizer "sem escolaridade". O pandas lê esse texto como vazio por padrão, então li o CSV com `keep_default_na=False`. Com isso a base ficou sem nenhum valor faltando.
+- 48 alunos tiraram 100, ou seja, a nota tem teto. As previsões ficam limitadas entre 0 e 100.
+- Tirei a dieta do modelo do simulador. Ela não teve efeito (p = 0,23) e o coeficiente saiu levemente negativo, o que faria o simulador sugerir piorar a dieta.
+- As sugestões do simulador são mudanças pequenas e nunca saem dos valores que existem na base. O sono para em 8h, porque acima disso a média cai.
+- Nas comparações entre grupos, olhei o tamanho do efeito (η² e d de Cohen) e não só o p-valor, já que com 1.000 alunos até diferenças pequenas dão p baixo.
 
 ## Como rodar
 
 ```bash
 pip install -r requirements.txt
 
-# 1. pipeline: limpeza, features, estatística, modelos, exporta JSON p/ o site (tem autochecagem)
+# gera os dados do site a partir do CSV
 python src/pipeline.py
 
-# 2. site (estático)
-cd site && python -m http.server 8000
-# abra http://localhost:8000  ·  autoteste JS = Python: http://localhost:8000/selftest.html
+# sobe o site localmente
+cd site
+python -m http.server 8000
 ```
 
-O notebook (`notebooks/analise.ipynb`) já está salvo com as saídas. Para reexecutar, abra-o no Jupyter ou VS Code.
+Depois é só abrir http://localhost:8000. Em http://localhost:8000/selftest.html tem um teste que confere se a conta feita em JavaScript bate com a do Python.
 
-**Deploy:** o site é estático (HTML + JS + JSON) e não tem servidor. Na Vercel: Root Directory = `site`, preset "Other", sem build.
+O notebook já está salvo com os resultados. Para rodar de novo, abra no Jupyter ou no VS Code.
+
+O site é estático (HTML, JS e os JSON gerados pelo pipeline). Na Vercel, usei a pasta `site` como Root Directory, com o preset "Other" e sem build.
 
 ## Estrutura
 
 ```
-data/        CSV original
-src/         pipeline.py: toda a lógica (carga → qualidade → features → estatística → modelos → export)
-notebooks/   analise.ipynb: a narrativa, passo a passo, com os gráficos
-site/        index.html, app.js, style.css; data/*.json gerado pelo pipeline; selftest.html
-docs/        enunciado do desafio e imagens do README
+data/        CSV original do case
+src/         pipeline.py: leitura, qualidade, variáveis novas, estatística, modelo e exportação
+notebooks/   analise.ipynb: a análise comentada, com os gráficos
+site/        index.html, app.js, style.css e data/*.json (gerados pelo pipeline)
+docs/        enunciado do desafio e imagens deste README
 ```
-
-Os modelos são treinados em Python e exportados como coeficientes. O `app.js` reimplementa a previsão em poucas linhas, e o `selftest.html` confere que o JS reproduz o Python (diferença < 1e-13).
 
 ## Limitações
 
-- A base parece **sintética** (dataset público; hábitos quase não se correlacionam entre si, sem outliers). As conclusões valem para ela.
-- São **associações, não causalidade**. O simulador diz "alunos com esse hábito tiram, em média, tanto".
-- O gênero "Outro" tem n = 42: indício, não conclusão.
-- Com dados reais, o próximo passo seria validar o alerta numa turma acompanhada ao longo do tempo e medir o efeito das intervenções com um grupo de controle.
+- A base parece sintética: os hábitos quase não se correlacionam entre si e não há outliers. Os resultados valem para ela.
+- São correlações, não causa. O simulador mostra quanto tiram, em média, alunos com aqueles hábitos.
+- O grupo de gênero "Other" tem 42 alunos, pouco para conclusões firmes.
+- Com dados reais, o próximo passo seria acompanhar uma turma ao longo do tempo para ver se mudar os hábitos muda mesmo a nota.
